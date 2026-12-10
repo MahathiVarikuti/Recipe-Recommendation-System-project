@@ -1,0 +1,14 @@
+# Dataset: downloaded by kagglehub or placed here manually (about 300 MB, not committed)
+recipes_extended.csv
+recipes_extended.json
+
+# Python and tool caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Notebook and Spark leftovers
+.ipynb_checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
