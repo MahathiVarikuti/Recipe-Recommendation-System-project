@@ -1,0 +1,4 @@
+# Notebook dependencies: everything in requirements.txt plus Spark and Jupyter
+-r requirements.txt
+pyspark>=3.5   # tested with 4.3; needs Java 17 or newer
+jupyterlab>=4

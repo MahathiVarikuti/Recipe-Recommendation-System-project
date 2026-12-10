@@ -1,0 +1,5 @@
+# App (Streamlit) dependencies
+streamlit>=1.68
+pandas>=2.0
+numpy
+kagglehub>=0.3   # only used if recipes_extended.csv is not present locally

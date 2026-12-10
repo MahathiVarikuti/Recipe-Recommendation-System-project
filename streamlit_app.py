@@ -1,10 +1,13 @@
-import ast
 from pathlib import Path
-from typing import List
 
 import pandas as pd
 import streamlit as st
 
+from recipe_engine import prepare_recipes, recommend_recipes
+
+
+DATASET_NAME = "wafaaelhusseini/extended-recipes-dataset-64k-dishes"
+CSV_NAME = "recipes_extended.csv"
 
 st.set_page_config(
     page_title="Recipe Recommendation System",
@@ -13,113 +16,21 @@ st.set_page_config(
 )
 
 
-def _to_bool(value: object) -> bool:
-    return str(value).strip().lower() in {"true", "1", "yes"}
-
-
-def _parse_ingredients(value: object) -> List[str]:
-    if value is None or (isinstance(value, float) and pd.isna(value)):
-        return []
-
-    text = str(value).strip()
-    if not text:
-        return []
-
-    if text.startswith("[") and text.endswith("]"):
-        try:
-            parsed = ast.literal_eval(text)
-            if isinstance(parsed, list):
-                return [str(x).strip().lower() for x in parsed if str(x).strip()]
-        except (ValueError, SyntaxError):
-            pass
-
-    cleaned = text.replace("[", "").replace("]", "").replace('"', "").replace("'", "")
-    return [x.strip().lower() for x in cleaned.split(",") if x.strip()]
-
-
-def _get_cook_speed(row: pd.Series) -> str:
-    fast = pd.to_numeric(row.get("fast_hits", 0), errors="coerce")
-    moderate = pd.to_numeric(row.get("medium_hits", 0), errors="coerce")
-    slow = pd.to_numeric(row.get("slow_hits", 0), errors="coerce")
-
-    scores = {
-        "fast": 0 if pd.isna(fast) else int(fast),
-        "moderate": 0 if pd.isna(moderate) else int(moderate),
-        "slow": 0 if pd.isna(slow) else int(slow),
-    }
-    return max(scores, key=scores.get)
-
-
 @st.cache_data(show_spinner=False)
 def load_recipes() -> pd.DataFrame:
-    local_csv = Path(__file__).parent / "recipes_extended.csv"
+    """Load the dataset from the repo folder, or download it with kagglehub."""
+    local_csv = Path(__file__).parent / CSV_NAME
 
     if local_csv.exists():
         csv_path = local_csv
     else:
-        import kagglehub
+        import kagglehub  # only needed when the CSV is not present locally
 
-        kaggle_dir = Path(
-            kagglehub.dataset_download("wafaaelhusseini/extended-recipes-dataset-64k-dishes")
-        )
-        csv_path = kaggle_dir / "recipes_extended.csv"
+        kaggle_dir = Path(kagglehub.dataset_download(DATASET_NAME))
+        csv_path = kaggle_dir / CSV_NAME
 
-    df = pd.read_csv(csv_path, low_memory=False)
-
-    df["required_ingredients"] = df["ingredients_raw"].apply(_parse_ingredients)
-    df["diet_category"] = df.apply(
-        lambda row: "vegan"
-        if _to_bool(row.get("is_vegan"))
-        else ("veg" if _to_bool(row.get("is_vegetarian")) else "non-veg"),
-        axis=1,
-    )
-    df["cook_time_category"] = df.apply(_get_cook_speed, axis=1)
-    df["healthiness_score_num"] = pd.to_numeric(df["healthiness_score"], errors="coerce").fillna(0)
-    return df
-
-
-def recommend_recipes(
-    df: pd.DataFrame,
-    available_ingredients: List[str],
-    dietary: str | None,
-    cook_speed: str | None,
-    food_category: str | None,
-    top_k: int,
-) -> pd.DataFrame:
-    filtered = df.copy()
-
-    if dietary:
-        diet_norm = dietary.strip().lower()
-        if diet_norm == "vegetarian":
-            diet_norm = "veg"
-        filtered = filtered[filtered["diet_category"].str.lower() == diet_norm]
-
-    if cook_speed:
-        filtered = filtered[filtered["cook_time_category"].str.lower() == cook_speed.strip().lower()]
-
-    if food_category:
-        term = food_category.strip().lower()
-        filtered = filtered[filtered["category"].fillna("").str.lower().str.contains(term)]
-
-    input_ings = [x.strip().lower() for x in available_ingredients if x.strip()]
-
-    def count_matches(recipe_ings: List[str]) -> int:
-        if not input_ings:
-            return 0
-        return sum(any(user_ing in rec_ing for rec_ing in recipe_ings) for user_ing in input_ings)
-
-    filtered["ingredient_match_count"] = filtered["required_ingredients"].apply(count_matches)
-    filtered = filtered[filtered["ingredient_match_count"] > 0]
-
-    filtered = filtered.sort_values(
-        by=["ingredient_match_count", "healthiness_score_num", "recipe_title"],
-        ascending=[False, False, True],
-    )
-
-    # Keep one row per recipe title, preferring healthier duplicates.
-    filtered = filtered.drop_duplicates(subset=["recipe_title"], keep="first")
-
-    return filtered.head(max(1, top_k))
+    raw = pd.read_csv(csv_path, low_memory=False)
+    return prepare_recipes(raw)
 
 
 st.markdown(
@@ -135,12 +46,6 @@ st.markdown(
         text-align: center;
         color: #64748b;
         margin-bottom: 1.2rem;
-    }
-    .metric-card {
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        padding: 12px;
-        background: #f8fafc;
     }
     </style>
     """,
@@ -182,20 +87,19 @@ with st.container(border=True):
         )
 
     top_k = st.number_input(
-        "How many recipes do you want? (default 10):",
+        "How many recipes do you want? (default 5):",
         min_value=1,
         max_value=50,
         value=5,
         step=1,
     )
 
-    generate = st.button("Get Recommendations", type="primary", use_container_width=True)
+    generate = st.button("Get Recommendations", type="primary", width="stretch")
 
 if generate:
-    available_ingredients = [x.strip() for x in ingredients_text.split(",") if x.strip()]
     recs = recommend_recipes(
         df=recipes_df,
-        available_ingredients=available_ingredients,
+        available_ingredients=ingredients_text.split(","),
         dietary=dietary_input or None,
         cook_speed=cook_speed_input or None,
         food_category=category_input or None,
@@ -229,7 +133,7 @@ if generate:
                     "ingredient_match_count": "Ingredient Matches",
                 }
             ),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
